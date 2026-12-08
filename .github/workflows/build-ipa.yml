@@ -68,16 +68,12 @@ jobs:
         run: |
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" Pedidos.ipa --title "Pedidos IPA $TAG" --notes "Unsigned IPA. Re-sign with TrollStore / AltStore / Sideloadly before installing." --repo "${{ github.repository }}"
-      - name: Save log
+      - name: Upload build logs
         if: always()
-        run: |
-          mkdir -p /tmp/st && cd /tmp/st && rm -rf .git
-          { echo "prep=${{ steps.prep.outcome }} build=${{ steps.build.outcome }} pack=${{ steps.pack.outcome }}"; echo "----- build.log -----"; tail -150 "$GITHUB_WORKSPACE/build.log" 2>/dev/null || echo "no build.log"; } > STATUS.txt
-          if [ -f "$GITHUB_WORKSPACE/Pedidos.ipa" ]; then
-            base64 < "$GITHUB_WORKSPACE/Pedidos.ipa" | fold -w 76 > ipa.b64
-            echo "ipa bytes: $(wc -c < "$GITHUB_WORKSPACE/Pedidos.ipa" | tr -d ' ') md5: $(md5 -q "$GITHUB_WORKSPACE/Pedidos.ipa")" >> STATUS.txt
-            rm -f ipapart_*; split -b 600000 ipa.b64 ipapart_; rm ipa.b64
-          fi
-          git init -q && git config user.name ci && git config user.email ci@example.com
-          git checkout -q -b status && git add STATUS.txt; git add ipapart_* 2>/dev/null; git commit -q -m "build ${{ github.run_number }}"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" status:status
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            xcb.log
+          if-no-files-found: warn
