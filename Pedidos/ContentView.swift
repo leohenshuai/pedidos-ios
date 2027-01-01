@@ -569,8 +569,8 @@ struct WebContainer: UIViewRepresentable {
                 guard let self = self else { return }
                 guard let data = data,
                       let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let tag = j["tag_name"] as? String,
-                      let latest = Int(tag.filter { $0.isNumber }) else {
+                      let tag = j["tag_name"] as? String, tag.hasPrefix("build-"),
+                      let latest = Int(tag.dropFirst("build-".count)) else {
                     if manual { DispatchQueue.main.async { self.jsToast("⚠ 检查失败，请确认网络") } }
                     return
                 }

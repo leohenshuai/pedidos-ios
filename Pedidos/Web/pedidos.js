@@ -103,7 +103,7 @@ async function poll(){
 }
 function rerender(){if(MOPEN||isTyping())return;route(true)}
 async function boot(){
- S=loadLocal();{const n=vocDedupe();if(n){lsSave();setTimeout(()=>toast("品名库与商品源重复的 "+n+" 条已去重（以商品源写法为准）"),800)}}route();
+ await picInit();S=loadLocal();{const n=vocDedupe();if(n){lsSave();setTimeout(()=>toast("品名库与商品源重复的 "+n+" 条已去重（以商品源写法为准）"),800)}}route();
  try{const r=await fetch("api/data",{cache:"no-store"});
   if(r.ok){const j=fix(await r.json());SERVER=true;
    if(j.fresh){REV=0;push()}else{REV=j.rev||0;S=j;if(vocDedupe()){lsSave();save()}else lsSave()}
@@ -309,13 +309,17 @@ function unitClear(){closeModal();mut(o=>o.cats.forEach(c=>c.items.forEach(x=>{x
 function adj(ci,i,d){FX("tick");qBlur();const o0=cur();const it0=o0.cats[ci].items[i];if(it0.q>0&&it0.q+d<=0)JUST0.add(o0.id+":"+ci+":"+i);mut(o=>{const it=o.cats[ci].items[i];it.q=Math.max(0,it.q+d)},"q:"+ci+":"+i)}
 function setq(ci,i,v){FX("tick");SF=false;const o0=cur();const it0=o0.cats[ci].items[i];const nv=Math.max(0,parseInt(v)||0);if(it0.q>0&&nv==0)JUST0.add(o0.id+":"+ci+":"+i);mut(o=>{o.cats[ci].items[i].q=nv})}
 function setp(ci,i,v){mut(o=>{o.cats[ci].items[i].p=v===""?null:Math.max(0,parseFloat(v)||0)})}
-function rename(ci,i,v){const nv=fixName(v),c0=cur().cats[ci],it0=c0.items[i];if(!nv&&!it0.n)return;itId(it0);const ok=picKey(it0.n,c0,it0),old=PICS[ok];
- mut(o=>{o.cats[ci].items[i].n=nv});if(old){const nk=picKey(nv,c0,it0);if(!PICS[nk]){PICS[nk]=old;picSave()}}if(nv)addVocab(nv);save();
+function rename(ci,i,v){const nv=fixName(v),c0=cur().cats[ci],it0=c0.items[i];if(!nv&&!it0.n)return;itId(it0);
+ if(picCarry(picKey(it0.n,c0,it0),picKey(nv,c0,it0)))picSave();   /* 必须在 mut 重绘之前 */
+ mut(o=>{o.cats[ci].items[i].n=nv});if(nv)addVocab(nv);save();
  if(!nv)return;
  const c=cur().cats[ci];if(c.items.filter(x=>norm(x.n)==norm(nv)).length>1)toast("⚠ 本类别里已有同名品项，请确认是否重复")}
 function delItem(ci,i){FX("warn");const n=cur().cats[ci].items[i].n;mut(o=>{o.cats[ci].items.splice(i,1)});toast("已删除："+n,undo)}
-function catLive(ci,k,v){mut(o=>{o.cats[ci][k]=k=="name"?v.trim().toUpperCase():v.trim()},"cl:"+ci+k,true)}
-function cat(ci,k,v){mut(o=>{o.cats[ci][k]=k=="name"?v.trim().toUpperCase():v.trim()})}
+let CATWAS=null;   /* 种类开始编辑前的名称/说明，编辑完据此搬图片 */
+function catLive(ci,k,v){const c=cur()&&cur().cats[ci];if(c&&(!CATWAS||CATWAS.c!==c))CATWAS={c,name:c.name,sub:c.sub};mut(o=>{o.cats[ci][k]=k=="name"?v.trim().toUpperCase():v.trim()},"cl:"+ci+k,true)}
+function cat(ci,k,v){const c=cur()&&cur().cats[ci];if(!c)return;const nv=k=="name"?v.trim().toUpperCase():v.trim(),was=CATWAS&&CATWAS.c===c?CATWAS:{name:c.name,sub:c.sub},now={name:c.name,sub:c.sub,[k]:nv};CATWAS=null;
+ if(c.items.map(it=>picCarry(picKey(it.n,was,it),picKey(it.n,now,it))).some(Boolean)){picSave();renderEdit()}
+ mut(o=>{o.cats[ci][k]=nv})}
 function recolor(ci){mut(o=>{const c=o.cats[ci],used=new Set(o.cats.filter((_,j)=>j!=ci).map(x=>x.color));let k=COLORS.indexOf(c.color),nc=null;for(let n=1;n<=COLORS.length;n++){const x=COLORS[(k+n)%COLORS.length];if(!used.has(x)){nc=x;break}}c.color=nc||extraColor(used)})}
 function delCat(ci){FX("warn");const n=cur().cats[ci].name;QC=-1;mut(o=>{o.cats.splice(ci,1)});toast("已删除种类："+n,undo)}
 function addCat(){const n=$("ncn").value.trim();FX("add");mut(o=>{o.cats.push({name:n.toUpperCase(),sub:"",color:pickColor(o),items:[]})});closeNC();scrollTo(0,document.body.scrollHeight)}
@@ -657,7 +661,26 @@ const PIC_KEY="pedidos_pics_v2",IDX_KEY="pedidos_imgidx_v2",IDX_URL=SOURCES_REMO
 const PIC_ALIAS={cigarrillo:"cigarrillos",cigarro:"cigarrillos",tabaco:"cigarrillos",cigarette:"cigarrillos",aroma:"aerosol",aromas:"aerosol",aromatizante:"aerosol",aromatizantes:"aerosol",perfume:"parfum",perfumes:"parfum"};
 const PIC_STOP=new Set(["de","del","la","el","los","las","para","con","y","e","en","general"]);
 let PICS=(()=>{try{return JSON.parse(localStorage.getItem(PIC_KEY))||{}}catch(e){return{}}})(),PIDX=null,PM=null;
-function picSave(){try{localStorage.setItem(PIC_KEY,JSON.stringify(PICS));return true}catch(e){toast("⚠ 图片存储空间不足，请移除一些图片");return false}}
+/* 图片存 IndexedDB（localStorage 只有约 5MB，几十张照片就满）；打不开时才退回 localStorage。
+   PICS 仍是内存里的同步索引；每个条目只整体替换、不原地改，所以按引用比较就知道哪些要写。 */
+let PDB=null,PQUE=Promise.resolve();const PSAVED=new Map();
+function picOpen(){return new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error("timeout")),4000);
+ try{const r=indexedDB.open("pedidos_pics",1);r.onupgradeneeded=()=>r.result.createObjectStore("pics");
+  r.onsuccess=()=>{clearTimeout(t);res(r.result)};r.onerror=()=>{clearTimeout(t);rej(r.error)}}catch(e){clearTimeout(t);rej(e)}})}
+function picWrite(){return new Promise((res,rej)=>{const put=Object.entries(PICS).filter(([k,v])=>PSAVED.get(k)!==v),del=[...PSAVED.keys()].filter(k=>!(k in PICS));
+ if(!put.length&&!del.length)return res();
+ const tx=PDB.transaction("pics","readwrite"),st=tx.objectStore("pics");put.forEach(([k,v])=>st.put(v,k));del.forEach(k=>st.delete(k));
+ tx.oncomplete=()=>{put.forEach(([k,v])=>PSAVED.set(k,v));del.forEach(k=>PSAVED.delete(k));res()};
+ tx.onabort=tx.onerror=()=>rej(tx.error||new Error("write failed"))})}
+function picSave(){return PQUE=PQUE.then(async()=>{try{if(PDB)await picWrite();else localStorage.setItem(PIC_KEY,JSON.stringify(PICS));return true}
+ catch(e){toast("⚠ 图片保存失败"+(e&&e.name=="QuotaExceededError"?"：手机存储空间不足":"，请重试"));return false}})}
+/* 启动时载入；旧版 localStorage 里的图片先写进 IndexedDB，确认写完才删旧的 */
+async function picInit(){try{const db=await picOpen();
+  await new Promise((res,rej)=>{const rq=db.transaction("pics").objectStore("pics").openCursor();rq.onerror=()=>rej(rq.error);
+   rq.onsuccess=()=>{const c=rq.result;if(!c)return res();PSAVED.set(c.key,c.value);if(!(c.key in PICS))PICS[c.key]=c.value;c.continue()}});
+  PDB=db;if(await picSave())localStorage.removeItem(PIC_KEY)}catch(e){console.warn("picInit",e)}}
+/* 名称/种类变了，图片键也会变：把图片带到新键（旧键保留，供撤销和其他订单使用） */
+function picCarry(ok,nk){if(ok===nk||!PICS[ok]||PICS[nk])return false;PICS[nk]=PICS[ok];return true}
 const itId=it=>it.id||(it.id=uid());
 function picKey(n,c,it){return catKeyFor(c)+"|"+(skey(n)||"#"+(it?itId(it):""))}
 function picOf(n,c,it){return PICS[picKey(n,c,it)]}
@@ -743,11 +766,11 @@ async function picWebGo(q,chip){q=String(q||"").trim();if(!$("pwl"))return;
  $("pwinfo").textContent=(byAi?"🤖 AI 搜索词 · ":"")+(PWL.length?PWL.length+" 张 · 点一张即设为图片":"没找到，换个关键词再回车");
  $("pwl").innerHTML=PWL.map((x,i)=>`<button class="pxc" onclick="picWebPick(${i})"><img src="${esc(x.t||x.u)}" loading="lazy" onerror="this.parentNode.remove()"><small>${esc((x.s||"").replace(/^www\./,"").slice(0,24))}${x.w?" · "+x.w+"×"+x.h:""}</small></button>`).join("")}
 async function picWebPick(i){const x=PWL[i];if(!x)return;toast("下载图片…");let d=await webImgData(x.u);if(!d&&x.t)d=await webImgData(x.t);
- if(!d){toast("⚠ 这张下载失败，换一张试试");return}PICS[PM.k]={d};if(picSave()){closeModal();renderEdit();toast("已设置图片")}}
-function picPick(ix){const o=PIDX.list[ix];PICS[PM.k]={u:o.t};if(picSave()){closeModal();renderEdit();toast("已设置图片")}}
+ if(!d){toast("⚠ 这张下载失败，换一张试试");return}PICS[PM.k]={d};if(await picSave()){closeModal();renderEdit();toast("已设置图片")}}
+async function picPick(ix){const o=PIDX.list[ix];PICS[PM.k]={u:o.t};if(await picSave()){closeModal();renderEdit();toast("已设置图片")}}
 function picDel(){delete PICS[PM.k];picSave();closeModal();renderEdit()}
 async function picOwn(inp){const f=inp.files&&inp.files[0];inp.value="";if(!f)return;const key=PM&&PM.k;if(!key){toast("请重新打开商品图片后选图");return}toast("照片已收到，正在处理…");
- try{const photo=await aiShrink(f,520);PICS[key]={d:photo.url};if(picSave()){closeModal();renderEdit();toast("已设置我的图片")}}
+ try{const photo=await aiShrink(f,520);PICS[key]={d:photo.url};if(await picSave()){closeModal();renderEdit();toast("已设置我的图片")}}
  catch(e){toast("⚠ "+(e.message||"照片保存失败"))}}
 /* 一键匹配：当前订单所有品项，只在各自类别里找；自己的图片永远不覆盖 */
 async function picAuto(force){const o=cur();if(!o)return;toast("匹配中…");await picFetchIdx();if(!picIdx()){toast("⚠ 无法获取官方图片目录，请检查网络");return}
@@ -978,6 +1001,10 @@ async function aiApply(){const r=AIR;if(!r)return;const sel=r.items.filter(h=>h.
 /* ================= 海报 ================= */
 function rr(x,c,X,y,w,h,r){x.beginPath();x.roundRect(X,y,w,h,r);x.fillStyle=c;x.fill()}
 function fit(x,t,font,maxw,min){let s=parseInt(font.match(/(\d+)px/)[1]);min=min||16;while(s>min){x.font=font.replace(/\d+px/,s+"px");if(x.measureText(t).width<=maxw)return t;s-=2}x.font=font.replace(/\d+px/,min+"px");while(t.length>1&&x.measureText(t).width>maxw)t=t.slice(0,-1);return t}
+/* 按宽度折行，一个字都不丢：先按空格断，单词本身超宽再按字符断 */
+function wrapTxt(x,t,maxw){const out=[];let ln="";for(const w of String(t||"").trim().split(/\s+/)){const j=ln?ln+" "+w:w;if(x.measureText(j).width<=maxw){ln=j;continue}
+  if(ln)out.push(ln);ln="";for(const ch of w){if(ln&&x.measureText(ln+ch).width>maxw){out.push(ln);ln=""}ln+=ch}}
+ if(ln)out.push(ln);return out}
 function hexA(h,a){return h+a}
 function poster(){
  const o=cur();if(o&&ensureColors(o)){o.upd=Date.now();save();renderEdit()}
@@ -998,7 +1025,14 @@ async function drawPoster(){
  const IM=await picPre(cats);if(tk!==DPT)return;
  const W=1080,P=50,IW=W-2*P,CP=32,COLW=(IW-2*CP-44)/2,RH=IM.size?112:58,TH=RH-12,SF='-apple-system,"PingFang SC","Microsoft YaHei",Helvetica,Arial,sans-serif';
  const showAmt=o.price&&amtO(o)>0,sup=(o.sup||"").trim().toUpperCase();
- let H=P+270+44+30+90+(showAmt?20+70:0)+P;cats.forEach(c=>H+=12+86+Math.ceil(c.items.length/2)*RH+24+28);
+ /* 先量好每个品名折几行，再定每行高度：两行内用 28px，更长用 24px，行高随内容撑开 */
+ const mx=document.createElement("canvas").getContext("2d"),NM=new Map(),RHS=new Map();
+ const qTxt=it=>String(it.q)+(unitOf(o,it)?" "+unitTr(unitOf(o,it),o.lang||"es",it.q):"");
+ cats.forEach(c=>{const hs=[];c.items.forEach((it,i)=>{mx.font="bold 26px "+SF;const pw=Math.max(54,mx.measureText(qTxt(it)).width+30),w=COLW-pw-16-(IM.get(it)?TH+12:0);
+   let fs=28;mx.font=fs+"px "+SF;let ls=wrapTxt(mx,it.n,w);if(ls.length>2){fs=24;mx.font=fs+"px "+SF;ls=wrapTxt(mx,it.n,w)}
+   const lh=Math.round(fs*1.25),r=Math.floor(i/2);NM.set(it,{fs,ls,lh});hs[r]=Math.max(hs[r]||RH,ls.length*lh+20)});RHS.set(c,hs)});
+ const sumH=c=>RHS.get(c).reduce((a,b)=>a+b,0);
+ let H=P+270+44+30+90+(showAmt?20+70:0)+P;cats.forEach(c=>H+=12+86+sumH(c)+24+28);
  const SC=Math.min(2,Math.sqrt(14e6/(W*H))),cv=document.createElement("canvas");cv.width=Math.round(W*SC);cv.height=Math.round(H*SC);const x=cv.getContext("2d");x.setTransform(cv.width/W,0,0,cv.height/H,0,0);x.imageSmoothingEnabled=true;x.imageSmoothingQuality="high";
  x.fillStyle=BG;x.fillRect(0,0,W,H);
  let y=P;rr(x,HD,P,y,IW,270,28);
@@ -1008,18 +1042,18 @@ async function drawPoster(){
  y+=270+44;x.font="24px "+SF;x.fillStyle=DATE;x.textAlign="left";
  x.fillText(L.date+": "+(o.dt||"____/____/______"),P+8,y);y+=30;
  cats.forEach(c=>{
-  const rows=Math.ceil(c.items.length/2),h=12+86+rows*RH+24;
+  const hs=RHS.get(c),h=12+86+sumH(c)+24;
   x.save();x.beginPath();x.roundRect(P,y,IW,h,24);x.clip();x.fillStyle=CARD;x.fillRect(P,y,IW,h);x.fillStyle=c.color;x.fillRect(P,y,IW,12);x.restore();
   x.fillStyle=c.color;x.font="bold 44px "+SF;x.letterSpacing="3px";x.textAlign="left";const nm=fit(x,c.name||" ","bold 44px "+SF,IW-2*CP-40,24);x.fillText(nm,P+CP,y+12+58);
   const nw=x.measureText(nm).width;x.letterSpacing="0px";
   if(c.sub){x.fillStyle=SUBC;x.font="italic 22px "+SF;const sw=IW-2*CP-nw-30;if(sw>80)x.fillText(fit(x,c.sub,"italic 22px "+SF,sw,14),P+CP+nw+18,y+12+58)}
   c.items.forEach((it,i)=>{
-   const col=i%2,r=Math.floor(i/2),cx=P+CP+col*(COLW+44),cy=y+12+86+r*RH;
+   const col=i%2,r=Math.floor(i/2),cx=P+CP+col*(COLW+44),RH=hs[r],cy=y+12+86+hs.slice(0,r).reduce((a,b)=>a+b,0);
    x.strokeStyle=LINE;x.setLineDash([2,6]);x.lineWidth=2;x.lineCap="round";x.beginPath();x.moveTo(cx,cy+RH-4);x.lineTo(cx+COLW,cy+RH-4);x.stroke();x.setLineDash([]);
-   x.font="bold 26px "+SF;const q=String(it.q)+(unitOf(o,it)?" "+unitTr(unitOf(o,it),o.lang||"es",it.q):""),pw=Math.max(54,x.measureText(q).width+30);
+   x.font="bold 26px "+SF;const q=qTxt(it),pw=Math.max(54,x.measureText(q).width+30);
    const im=IM.get(it),tw=im?TH+12:0;
    if(im){const ty=cy+(RH-4-TH)/2,sc=Math.min(TH/im.width,TH/im.height);x.save();x.beginPath();x.roundRect(cx,ty,TH,TH,10);x.clip();x.fillStyle="#fff";x.fillRect(cx,ty,TH,TH);x.drawImage(im,cx+(TH-im.width*sc)/2,ty+(TH-im.height*sc)/2,im.width*sc,im.height*sc);x.restore();x.strokeStyle=LINE;x.lineWidth=1;x.setLineDash([]);x.beginPath();x.roundRect(cx,ty,TH,TH,10);x.stroke()}
-   x.fillStyle=TX;x.textAlign="left";const t=fit(x,it.n,"28px "+SF,COLW-pw-16-tw,18);x.fillText(t,cx+tw,cy+RH/2+6);
+   x.fillStyle=TX;x.textAlign="left";const nm=NM.get(it);x.font=nm.fs+"px "+SF;const ny=cy+(RH-4)/2-(nm.ls.length-1)*nm.lh/2+nm.fs*.35;nm.ls.forEach((t,k)=>x.fillText(t,cx+tw,ny+k*nm.lh));
    rr(x,c.color,cx+COLW-pw,cy+(RH-4)/2-20,pw,40,20);x.fillStyle="#fff";x.font="bold 26px "+SF;x.textAlign="center";x.fillText(q,cx+COLW-pw/2,cy+(RH-4)/2+9);
   });
   x.textAlign="left";y+=h+28;

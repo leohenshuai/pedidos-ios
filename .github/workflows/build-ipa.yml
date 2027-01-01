@@ -38,6 +38,7 @@ jobs:
           xcodebuild -project Pedidos.xcodeproj -scheme Pedidos -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             clean build > xcb.log 2>&1
           echo "xcodebuild exit: $?" >> xcb.log
@@ -50,8 +51,9 @@ jobs:
           APP=$(find build/Build/Products -name "Pedidos.app" -maxdepth 3 | head -1)
           echo "APP=$APP" >> build.log
           rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
-          # Version comes from project.yml (MARKETING_VERSION / CURRENT_PROJECT_VERSION)
-          # via XcodeGen; do NOT overwrite CFBundleVersion with github.run_number.
+          # CFBundleVersion must equal N of the release tag build-N: the in-app update
+          # check compares the two. A mismatch means "new version" is shown forever.
+          test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Pedidos.app/Info.plist)" = "${{ github.run_number }}"
           echo "CFBundleShortVersionString: $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Payload/Pedidos.app/Info.plist)" >> build.log
           echo "CFBundleVersion: $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Pedidos.app/Info.plist)" >> build.log
           zip -qry Pedidos.ipa Payload

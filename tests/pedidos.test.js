@@ -165,3 +165,24 @@ test("hiRes upgrades 430px thumbnails to 800px only", () => {
   assert.equal(A.hiRes("img-430x430.jpg"), "img-800x800.jpg");
   assert.equal(A.hiRes("img.png"), "img.png");
 });
+
+test("wrapTxt: wraps to width without dropping a single character", () => {
+  const wrapTxt = new Function(grab("function wrapTxt", "function hexA", false) + "return wrapTxt")();
+  const ctx = { measureText: t => ({ width: t.length * 10 }) };
+  for (const name of ["Marlboro clafted menta comun", "Supercalifragilisticoespialidoso1234 box", "红色万宝路硬盒特别版", ""]) {
+    const lines = wrapTxt(ctx, name, 100);
+    assert.equal(lines.join("").replace(/\s/g, ""), name.replace(/\s/g, ""));
+    assert.ok(lines.every(l => l.length * 10 <= 100));
+  }
+});
+
+test("picCarry: image follows a renamed key and never overwrites an existing one", () => {
+  const src = grab("function picCarry", "\n", false);
+  const PICS = { a: { d: 1 }, b: { d: 2 } };
+  const picCarry = new Function("PICS", src + ";return picCarry")(PICS);
+  assert.equal(picCarry("a", "c"), true);
+  assert.equal(PICS.c, PICS.a);
+  assert.equal(picCarry("a", "b"), false);
+  assert.equal(PICS.b.d, 2);
+  assert.equal(picCarry("a", "a"), false);
+});
